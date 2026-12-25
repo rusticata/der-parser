@@ -175,3 +175,52 @@ fn tc_der_set_defined(i: &[u8], out: Result<&[u32], Err<BerError>>) {
         }
     }
 }
+
+#[test]
+fn test_parse_der_nested_der_constraints() {
+    // INTEGER with a leading zero is rejected at the top level and inside a SEQUENCE.
+    assert!(parse_der(&hex!("02 02 00 01")).is_err());
+    assert_eq!(
+        parse_der(&hex!("30 04 02 02 00 01")),
+        Err(Err::Error(BerError::DerConstraintFailed(
+            DerConstraint::IntegerLeadingZeroes
+        )))
+    );
+
+    // BOOLEAN true must be 0xff, including when nested.
+    assert_eq!(
+        parse_der(&hex!("30 03 01 01 01")),
+        Err(Err::Error(BerError::DerConstraintFailed(
+            DerConstraint::InvalidBoolean
+        )))
+    );
+    assert!(parse_der(&hex!("31 03 01 01 01")).is_err());
+
+    // Indefinite lengths are rejected when nested.
+    assert!(parse_der(&hex!("30 04 02 80 00 00")).is_err());
+}
+
+#[test]
+fn test_parse_der_valid_nested_sequence_set() {
+    let bytes = hex!("30 08 31 03 02 01 01 01 01 00");
+    let (rem, object) = parse_der(&bytes).expect("parsing failed");
+    assert!(rem.is_empty());
+    let seq = match object.content {
+        DerObjectContent::Sequence(seq) => seq,
+        _ => panic!("expected sequence"),
+    };
+    assert_eq!(seq.len(), 2);
+    assert_eq!(seq[0].header.tag(), Tag::Set);
+    assert_eq!(seq[0].as_set().expect("set").len(), 1);
+    assert_eq!(seq[0].as_set().expect("set")[0].as_u32(), Ok(1));
+    assert_eq!(seq[1].as_bool(), Ok(false));
+}
+
+#[test]
+fn test_parse_der_primitive_sequence_rejected() {
+    let bytes = hex!("10 00");
+    assert_eq!(
+        parse_der(&bytes),
+        Err(Err::Error(BerError::ConstructExpected))
+    );
+}
