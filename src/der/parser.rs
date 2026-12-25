@@ -3,6 +3,7 @@ use crate::der::*;
 use crate::der_constraint_fail_if;
 use crate::error::*;
 use alloc::borrow::ToOwned;
+use alloc::vec::Vec;
 use asn1_rs::{Any, FromDer};
 use nom::bytes::streaming::take;
 use nom::number::streaming::be_u8;
@@ -542,9 +543,34 @@ pub fn der_read_element_content_as(
                 )));
             }
         }
+        Tag::Sequence | Tag::Set => {
+            custom_check!(i, l > MAX_OBJECT_SIZE, BerError::InvalidLength)?;
+            custom_check!(i, !constructed, BerError::ConstructExpected)?;
+            custom_check!(i, max_depth == 0, BerError::BerMaxDepth)?;
+            let (_, objects) = der_parse_container_children(&i[..l], max_depth - 1)?;
+            let content = if tag == Tag::Sequence {
+                DerObjectContent::Sequence(objects)
+            } else {
+                DerObjectContent::Set(objects)
+            };
+            return Ok((&i[l..], content));
+        }
         _ => (),
     }
     ber_read_element_content_as(i, tag, length, constructed, max_depth)
+}
+
+fn der_parse_container_children<'a>(
+    mut i: &'a [u8],
+    max_depth: usize,
+) -> BerResult<'a, Vec<DerObject<'a>>> {
+    let mut objects = Vec::new();
+    while !i.is_empty() {
+        let (rem, object) = parse_der_recursive(i, max_depth)?;
+        objects.push(object);
+        i = rem;
+    }
+    Ok((i, objects))
 }
 
 /// Parse DER object content recursively
